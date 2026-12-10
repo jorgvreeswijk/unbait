@@ -4,6 +4,15 @@
 
 [Website](https://unbait.link) | [Install](#quick-start) | [Privacy](#privacy)
 
+![Unbait replacing clickbait headlines on BuzzFeed](docs/screenshots/store/screenshot-1-buzzfeed.png)
+
+<sub>Gist summaries on a BBC article, and YouTube titles:</sub>
+
+<p>
+  <img src="docs/screenshots/store/screenshot-4-bbc-gist.png" alt="Unbait Gist summary on a BBC article" width="49%">
+  <img src="docs/screenshots/store/screenshot-2-youtube.png" alt="Unbait rewriting YouTube titles" width="49%">
+</p>
+
 Unbait is a browser extension that replaces clickbait headlines with clear, informative titles and provides AI-powered summaries to help you decide what's worth reading. It works on news sites, blogs, and YouTube.
 
 ## What It Does
