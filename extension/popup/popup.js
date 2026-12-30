@@ -24,12 +24,14 @@ const providerSelect = document.getElementById("provider");
 const providerPill = document.getElementById("provider-pill");
 
 const PROVIDER_LABELS = {
+  openrouter: "OpenRouter",
   anthropic: "Anthropic (Claude)",
   openai: "OpenAI (GPT)",
   gemini: "Google (Gemini)",
 };
 
 const PROVIDER_PLACEHOLDERS = {
+  openrouter: "sk-or-...",
   anthropic: "sk-ant-...",
   openai: "sk-...",
   gemini: "AIza... or AQ...",
@@ -111,6 +113,8 @@ async function removeSitePermission(hostname) {
 // ---------------------------------------------------------------------------
 
 function updateProviderUI(provider) {
+  document.getElementById("openrouter-settings").classList.toggle("hidden", provider !== "openrouter");
+  document.getElementById("info-openrouter").classList.toggle("hidden", provider !== "openrouter");
   apiKeyInput.placeholder = PROVIDER_PLACEHOLDERS[provider] || "Enter API key";
   document.getElementById("info-anthropic").classList.toggle("hidden", provider !== "anthropic");
   document.getElementById("info-openai").classList.toggle("hidden", provider !== "openai");
@@ -124,11 +128,115 @@ providerSelect.addEventListener("change", () => {
   chrome.storage.local.get(`apiKey_${provider}`, (data) => {
     const key = data[`apiKey_${provider}`] || "";
     apiKeyInput.value = key;
+    document.getElementById("btn-connect-openrouter").textContent = key ? "Reconnect with OpenRouter" : "Connect with OpenRouter";
     btnDeclickbait.disabled = !key;
     btnDeleteKey.style.display = key ? "flex" : "none";
     keyStatus.textContent = key ? "Key saved" : "";
     keyStatus.className = key ? "status-msg success" : "status-msg";
   });
+});
+
+document.getElementById("btn-connect-openrouter").addEventListener("click", async () => {
+  const status = document.getElementById("openrouter-status");
+  try {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("popup/openrouter-connect.html") });
+  } catch {
+    status.textContent = "Could not open sign-in. Try again or paste an OpenRouter key below.";
+    status.className = "status-msg error";
+  }
+});
+
+function showOpenRouterModel(model, updateSummary = true) {
+  const select = document.getElementById("openrouter-model");
+  if (![...select.options].some(option => option.value === model)) {
+    const option = document.createElement("option");
+    option.value = model;
+    option.textContent = `${model} (saved model)`;
+    select.appendChild(option);
+  }
+  select.value = model;
+  if (updateSummary) document.getElementById("openrouter-model-summary").textContent = model === "openrouter/free" ? "Model: Free models" : `Model: ${model}`;
+}
+
+let openRouterModelsLoaded = false;
+let openRouterModelsLoading = false;
+async function loadOpenRouterModels() {
+  if (openRouterModelsLoaded || openRouterModelsLoading) return;
+  openRouterModelsLoading = true;
+  const select = document.getElementById("openrouter-model");
+  const status = document.getElementById("openrouter-model-status");
+  status.textContent = "Loading available models…";
+  try {
+    const response = await fetch("https://openrouter.ai/api/v1/models", {
+      credentials: "omit", signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("Model catalog unavailable");
+    const { data } = await response.json();
+    if (!Array.isArray(data)) throw new Error("Invalid model catalog");
+    const models = data.filter(model => typeof model?.id === "string" &&
+      /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(model.id) && model.id.includes("/") &&
+      model.architecture?.input_modalities?.includes("text") &&
+      model.architecture?.output_modalities?.includes("text"));
+    if (!models.length) throw new Error("No text models available");
+    models.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
+    // Read at completion so a selection made while loading isn't lost.
+    const selected = select.value;
+    const free = document.createElement("optgroup");
+    free.label = "Free models";
+    const paid = document.createElement("optgroup");
+    paid.label = "Paid / variable-price models";
+    const automatic = document.createElement("option");
+    automatic.value = "openrouter/free";
+    automatic.textContent = "Free models (automatic selection)";
+    free.appendChild(automatic);
+    const seen = new Set(["openrouter/free"]);
+    for (const model of models) {
+      if (seen.has(model.id)) continue;
+      seen.add(model.id);
+      const option = document.createElement("option");
+      option.value = model.id;
+      option.textContent = `${model.name || model.id} — ${model.id}`;
+      const pricing = model.pricing;
+      const isFree = pricing?.prompt != null && pricing?.completion != null &&
+        Object.values(pricing).every(price => price !== "" && price != null && Number(price) === 0);
+      (isFree ? free : paid).appendChild(option);
+    }
+    select.replaceChildren(free, paid);
+    // Preserve unavailable or custom saved IDs without silently changing models.
+    showOpenRouterModel(selected, false);
+    status.textContent = "Choose a model, then click Save model. Paid models may use credits.";
+    openRouterModelsLoaded = true;
+  } catch {
+    status.textContent = "Could not load models. Your current model is still available. Close and reopen model settings to retry.";
+  } finally {
+    openRouterModelsLoading = false;
+  }
+}
+document.querySelector(".openrouter-model-settings").addEventListener("toggle", event => {
+  if (event.currentTarget.open) loadOpenRouterModels();
+});
+
+chrome.storage.local.get("openrouterModel", (data) => {
+  showOpenRouterModel(data.openrouterModel || "openrouter/free");
+});
+document.getElementById("btn-save-model").addEventListener("click", async () => {
+  const input = document.getElementById("openrouter-model");
+  const model = input.value.trim() || "openrouter/free";
+  const status = document.getElementById("openrouter-status");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(model) || !model.includes("/")) {
+    status.textContent = "Choose an available model from the list.";
+    status.className = "status-msg error";
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ openrouterModel: model });
+    showOpenRouterModel(model);
+    status.textContent = "Model saved. Clear the cache and reload pages to regenerate existing results.";
+    status.className = "status-msg success";
+  } catch {
+    status.textContent = "Could not save the model. Please try again.";
+    status.className = "status-msg error";
+  }
 });
 
 // Info / About panel toggles
@@ -636,7 +744,8 @@ addExcludedInput.addEventListener("keydown", (e) => { if (e.key === "Enter") add
 // Provider + API key (load + save flow)
 // ---------------------------------------------------------------------------
 
-chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey"], (data) => {
+function loadProviderSettings() {
+chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "apiKey"], (data) => {
   // Migrate old single apiKey to anthropic-specific key
   if (data.apiKey && !data.apiKey_anthropic) {
     chrome.storage.local.set({ apiKey_anthropic: data.apiKey });
@@ -646,11 +755,14 @@ chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiK
     chrome.storage.local.remove("apiKey");
   }
 
-  const provider = data.provider || "anthropic";
+  const provider = data.provider || (data.apiKey_anthropic ? "anthropic" :
+    data.apiKey_openai ? "openai" : data.apiKey_gemini ? "gemini" : "openrouter");
+  if (!data.provider) chrome.storage.local.set({ provider });
   providerSelect.value = provider;
   updateProviderUI(provider);
 
   const key = data[`apiKey_${provider}`] || "";
+  document.getElementById("btn-connect-openrouter").textContent = key ? "Reconnect with OpenRouter" : "Connect with OpenRouter";
   if (key) {
     apiKeyInput.value = key;
     btnDeclickbait.disabled = false;
@@ -659,8 +771,17 @@ chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiK
     keyStatus.className = "status-msg success";
     showCompactKeyUI();
   } else {
-    document.getElementById("welcome-msg").style.display = "block";
+    apiKeyInput.value = "";
+    btnDeclickbait.disabled = true;
+    btnDeleteKey.style.display = "none";
+    showFullKeyUI();
+    document.getElementById("welcome-msg").style.display = provider === "openrouter" ? "none" : "block";
   }
+});
+}
+loadProviderSettings();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.provider || changes.apiKey_openrouter)) loadProviderSettings();
 });
 
 function showCompactKeyUI() {
@@ -696,6 +817,9 @@ btnToggleKey.addEventListener("click", () => {
 
 function validateKeyFormat(key, provider) {
   switch (provider) {
+    case "openrouter":
+      if (!key.startsWith("sk-or-")) return "OpenRouter keys start with sk-or-";
+      break;
     case "anthropic":
       if (!key.startsWith("sk-ant-")) return "Anthropic keys start with sk-ant-";
       break;

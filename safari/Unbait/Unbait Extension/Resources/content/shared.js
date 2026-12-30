@@ -44,11 +44,11 @@ window.Unbait = (function () {
 
   async function getCurrentProvider() {
     const data = await chrome.storage.local.get("provider");
-    return data.provider || "anthropic";
+    return data.provider || "openrouter";
   }
 
   function cacheKeyForPrefix(prefix, provider) {
-    return `${prefix}${provider || "anthropic"}`;
+    return `${prefix}${provider || "openrouter"}`;
   }
 
   async function getCache(prefix, provider) {

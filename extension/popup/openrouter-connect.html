@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect OpenRouter — Unbait</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    html, body { width: 100%; max-height: none; }
+    .container { max-width: 460px; margin: 8vh auto; }
+    h2 { margin-bottom: 12px; }
+    p { line-height: 1.5; margin-bottom: 12px; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #0d9488; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1 class="logo"><span class="logo-icon">U</span><span class="logo-text">nbait</span></h1>
+    <p class="tagline">Connect your AI provider</p>
+    <h2>Connect with OpenRouter</h2>
+    <p>Sign in to OpenRouter and authorize an API key for Unbait. Your key is stored locally in this browser.</p>
+    <button id="connect" class="btn-primary" type="button">Connect with OpenRouter</button>
+    <p id="status" class="status-msg" role="status" aria-live="polite"></p>
+    <p>Prefer a manual key? <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">Create an OpenRouter key</a>, then reopen Unbait and paste it in the OpenRouter API key field.</p>
+  </main>
+  <script src="openrouter-connect.js"></script>
+</body>
+</html>

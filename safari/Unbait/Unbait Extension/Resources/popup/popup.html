@@ -118,12 +118,38 @@
 
       <!-- Dropdown (shown when no key or editing) -->
       <select id="provider" class="provider-select">
+        <option value="openrouter">OpenRouter (recommended)</option>
         <option value="anthropic">Anthropic (Claude)</option>
         <option value="openai">OpenAI (GPT)</option>
         <option value="gemini">Google (Gemini)</option>
       </select>
 
+      <div id="openrouter-settings" class="openrouter-settings hidden">
+        <button id="btn-connect-openrouter" class="btn-primary" type="button">Connect with OpenRouter</button>
+        <p class="settings-hint">Sign in and approve access. No key to copy. If sign-in is unavailable in your browser, paste an <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter key</a> below.</p>
+        <details class="openrouter-model-settings">
+          <summary id="openrouter-model-summary">Model: Free models</summary>
+        <label for="openrouter-model" class="label-key">OpenRouter model</label>
+        <div class="key-row">
+          <select id="openrouter-model" class="provider-select" aria-describedby="openrouter-model-hint openrouter-model-status">
+            <option value="openrouter/free">Free models (automatic selection)</option>
+          </select>
+          <button id="btn-save-model" class="btn-small" type="button">Save model</button>
+        </div>
+        <div id="openrouter-model-status" class="settings-hint" role="status" aria-live="polite"></div>
+        <p id="openrouter-model-hint" class="settings-hint">Default: free models, subject to rate limits and availability. Other model IDs may use paid credits. Cached results remain until you clear the cache and reload the page.</p>
+        </details>
+        <div id="openrouter-status" class="status-msg" role="status" aria-live="polite"></div>
+      </div>
+
       <div id="info-panel" class="info-panel hidden">
+        <div id="info-openrouter" class="hidden">
+          <h3>Connect with OpenRouter</h3>
+          <p>Choose <strong>Connect with OpenRouter</strong>, then sign in and authorize Unbait. Your connection is saved locally. You can also paste an OpenRouter API key.</p>
+          <p><strong>Free by default:</strong> <code>openrouter/free</code> chooses an available free model. Quality, speed, and availability vary. A page can use several requests; free accounts have daily limits.</p>
+          <p>Browse available models in <a href="https://openrouter.ai/models" target="_blank" rel="noopener noreferrer">OpenRouter's model catalog</a> or choose one from the dropdown and click Save model. Paid models use your OpenRouter credits or your provider key configured in OpenRouter.</p>
+          <p>Requests pass through OpenRouter to the model provider. Removing your key here disconnects this browser; revoke it in <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter settings</a> to disable it everywhere.</p>
+        </div>
         <div id="info-anthropic">
           <h3>Anthropic API key</h3>
           <p><strong>1. Create an account</strong><br>
@@ -187,14 +213,14 @@
 
       <!-- Welcome message (shown when no key yet) -->
       <div id="welcome-msg" class="welcome-msg" style="display: none;">
-        <p>Paste your API key to get started. Click <strong>ⓘ</strong> for setup instructions.</p>
+        <p>Connect with OpenRouter or paste your provider API key to get started. Click <strong>ⓘ</strong> for setup instructions.</p>
       </div>
 
       <!-- Full key input (shown when no key or editing) -->
       <div id="key-input-section">
       <label for="api-key" class="label-key">API Key</label>
       <div class="key-row">
-        <input type="password" id="api-key" placeholder="sk-ant-..." autocomplete="off">
+        <input type="password" id="api-key" placeholder="sk-or-..." autocomplete="off">
         <button id="btn-toggle-key" class="btn-icon has-tooltip tooltip-delayed" aria-label="Show or hide API key"><span class="tooltip">Show/hide key</span>
           <svg id="icon-eye" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
           <svg id="icon-eye-off" class="hidden" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>
@@ -317,7 +343,7 @@
 
       <div class="info-costs">
         <h3>Browser warnings</h3>
-        <p>Your browser may warn that Unbait can "read and modify webpages." This is correct: Unbait needs to read headlines and replace them with better ones. However, Unbait only activates on sites you explicitly enable. It does not run in the background or access any site without your permission. No data is collected, no browsing history is stored, and no information is sent anywhere except directly to your chosen AI provider.</p>
+        <p>Your browser may warn that Unbait can "read and modify webpages." This is correct: Unbait needs to read headlines and replace them with better ones. However, Unbait only activates on sites you explicitly enable. It does not run in the background or access any site without your permission. No data is collected, no browsing history is stored, and no information is sent anywhere except to your selected AI service. When you select OpenRouter, it forwards requests to the model provider.</p>
         <p style="margin-top: 0.4rem;">On YouTube, processing many video titles at once may occasionally trigger a bot-detection check ("Are you human?"). This is normal. Simply complete the check and continue. Unbait fetches video transcripts to generate better titles, and many rapid requests can look like automated traffic to YouTube.</p>
       </div>
 
@@ -328,7 +354,7 @@
 
       <div class="info-costs">
         <h3>Disclaimer</h3>
-        <p>Unbait is provided as-is, without warranty. The author is not responsible for any costs, data loss, or other damages resulting from its use. Your API key is stored locally on your device and sent directly to your chosen provider over HTTPS.</p>
+        <p>Unbait is provided as-is, without warranty. The author is not responsible for any costs, data loss, or other damages resulting from its use. Your API key is stored locally on your device and sent to your selected service over HTTPS. OpenRouter connections send content through OpenRouter to the model provider.</p>
         <p style="margin-top: 0.75rem;">
           <a href="https://unbait.link/privacy" target="_blank">Privacy Policy</a> &middot;
           <a href="https://github.com/jorgvreeswijk/unbait/blob/main/LICENSE" target="_blank">GPL-3.0 License</a> &middot;

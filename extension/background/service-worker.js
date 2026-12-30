@@ -1,3 +1,21 @@
+// Preserve existing connections while making OpenRouter the new-user default.
+function resolveProvider(data) {
+  return data.provider || (data.apiKey || data.apiKey_anthropic ? "anthropic" :
+    data.apiKey_openai ? "openai" : data.apiKey_gemini ? "gemini" : "openrouter");
+}
+
+async function getChatConfig(provider = "openai") {
+  if (provider === "openrouter") {
+    const { openrouterModel } = await chrome.storage.local.get("openrouterModel");
+    const model = typeof openrouterModel === "string" && openrouterModel.trim() || "openrouter/free";
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(model) || !model.includes("/")) {
+      throw new Error("Invalid OpenRouter model. Choose a model in Unbait settings.");
+    }
+    return { name: "OpenRouter", model, url: "https://openrouter.ai/api/v1/chat/completions" };
+  }
+  return { name: "OpenAI", model: "gpt-4o-mini", url: "https://api.openai.com/v1/chat/completions" };
+}
+
 // Shared HTML extraction (decodeEntities, extractMetaDescription, extractJsonLd, extractContext)
 // Firefox's event page loads this dependency first through background.scripts.
 if (typeof importScripts === "function") {
@@ -13,8 +31,8 @@ let _titleCacheWrites = Promise.resolve();
 function saveTitleCache(entries, prefix, provider) {
   const write = _titleCacheWrites.catch(() => {}).then(async () => {
     if (!["unbait_cache_", "unbait_yt_cache_"].includes(prefix)) throw new Error("Invalid title cache");
-    if (!provider) provider = (await chrome.storage.local.get("provider")).provider || "anthropic";
-    if (!["anthropic", "openai", "gemini"].includes(provider)) throw new Error("Invalid provider");
+    if (!provider) provider = resolveProvider(await chrome.storage.local.get(["provider", "apiKey", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter"]));
+    if (!["anthropic", "openai", "gemini", "openrouter"].includes(provider)) throw new Error("Invalid provider");
     const key = `${prefix}${provider}`;
     const stored = await chrome.storage.local.get(key);
     const cache = stored[key] || {};
@@ -102,6 +120,8 @@ function ctxTripHostBlock(url, status) {
 // ---------------------------------------------------------------------------
 
 async function migrateStorage() {
+  const connection = await chrome.storage.local.get(["provider", "apiKey", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter"]);
+  if (!connection.provider) await chrome.storage.local.set({ provider: resolveProvider(connection) });
   // 1. Pull legacy autoSites from sync (kept here from earlier Safari migration).
   try {
     const syncData = await chrome.storage.sync.get("autoSites");
@@ -623,10 +643,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
   (async () => {
     const localData = await chrome.storage.local.get([
-      "apiKey", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "provider",
+      "apiKey", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "provider",
     ]);
-    const provider = localData.provider || "anthropic";
-    const apiKey = localData[`apiKey_${provider}`] || localData.apiKey;
+    const provider = resolveProvider(localData);
+    const apiKey = localData[`apiKey_${provider}`] || (provider === "anthropic" ? localData.apiKey : undefined);
     if (!apiKey) return;
 
     const isYouTube = YT_HOSTS.includes(hostname);
@@ -706,8 +726,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 async function handleRewrite(headlines, tabId, mode = "news") {
-  const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey", "summaryLanguage"]);
-  const provider = data.provider || "anthropic";
+  const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "apiKey", "summaryLanguage"]);
+  const provider = resolveProvider(data);
 
   // Migrate old key format
   let apiKey = data[`apiKey_${provider}`];
@@ -769,6 +789,8 @@ async function handleRewrite(headlines, tabId, mode = "news") {
 
 async function callProvider(provider, apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
   switch (provider) {
+    case "openrouter":
+      return await callOpenAI(apiKey, headlines, tabId, mode, streamAction, lang, await getChatConfig("openrouter"));
     case "openai":
       return await callOpenAI(apiKey, headlines, tabId, mode, streamAction, lang);
     case "gemini":
@@ -973,8 +995,12 @@ async function readSSEStream(response, extractDelta, tabId, streamAction = "stre
       const data = line.slice(5).trim();
       if (data === "[DONE]") continue;
 
+      let event;
+      try { event = JSON.parse(data); } catch { continue; }
+      if (event.error || event.choices?.some(choice => choice.finish_reason === "error")) {
+        throw new Error("AI stream failed. Retry later or choose another model.");
+      }
       try {
-        const event = JSON.parse(data);
         const delta = extractDelta(event);
         if (delta) {
           fullText += delta;
@@ -1191,24 +1217,26 @@ function parseAndSendResults(text, tabId, streamAction = "stream-result") {
 /**
  * Call OpenAI API (GPT-4o mini) with streaming.
  */
-async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", chat = null) {
+  chat ||= await getChatConfig();
   // Safari: batch mode (non-streaming) in small batches to avoid SW timeout
   if (IS_SAFARI) {
-    return callOpenAIBatched(apiKey, headlines, tabId, mode, streamAction, lang);
+    return callOpenAIBatched(apiKey, headlines, tabId, mode, streamAction, lang, chat);
   }
 
   // Chrome: streaming mode for best UX
   const { systemPrompt, userPrompt } = buildPrompts(headlines, mode, lang);
 
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(chat.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
+        model: chat.model,
+        ...(chat.name === "OpenRouter" ? { max_tokens: CONFIG.OPENAI_MAX_TOKENS } : {}),
         stream: true,
         messages: [
           { role: "system", content: systemPrompt },
@@ -1219,10 +1247,7 @@ async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction 
     });
 
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      if (response.status === 401) return { error: "Invalid OpenAI API key." };
-      if (response.status === 429) return { error: "Rate limit reached. Try again in a minute." };
-      return { error: `OpenAI error (${response.status}): ${err.error?.message || "Unknown error"}` };
+      return { error: await _llmError(response, chat.name) };
     }
 
     const extractDelta = (event) =>
@@ -1230,12 +1255,12 @@ async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction 
     const allResults = await readSSEStream(response, extractDelta, tabId, streamAction);
 
     if (allResults.length === 0) {
-      return { error: "Failed to parse OpenAI response." };
+      return { error: `Failed to parse ${chat.name} response.` };
     }
 
     return { results: allResults };
   } catch (err) {
-    return { error: `OpenAI error: ${err.message}` };
+    return { error: `${chat.name} error: ${err.message}` };
   }
 }
 
@@ -1243,7 +1268,8 @@ async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction 
  * Safari-specific: process OpenAI in small non-streaming batches.
  * Each batch completes quickly enough to avoid SW termination.
  */
-async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", chat = null) {
+  chat ||= await getChatConfig();
   const BATCH_SIZE = 8;
   const allResults = [];
 
@@ -1252,14 +1278,15 @@ async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", stream
     const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang);
 
     try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      const response = await fetch(chat.url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "gpt-4o-mini",
+          model: chat.model,
+          ...(chat.name === "OpenRouter" ? { max_tokens: CONFIG.OPENAI_MAX_TOKENS } : {}),
           stream: false,
           messages: [
             { role: "system", content: systemPrompt },
@@ -1270,10 +1297,7 @@ async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", stream
       });
 
       if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        if (response.status === 401) return { error: "Invalid OpenAI API key." };
-        if (response.status === 429) return { error: "Rate limit reached. Try again in a minute." };
-        return { error: `OpenAI error (${response.status}): ${err.error?.message || "Unknown error"}` };
+        return { error: await _llmError(response, chat.name) };
       }
 
       const data = await response.json();
@@ -1282,10 +1306,10 @@ async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", stream
         const results = parseAndSendResults(text, tabId, streamAction);
         allResults.push(...results);
       } catch {
-        // Skip unparseable batch
+        return { error: `Failed to parse ${chat.name} response.` };
       }
     } catch (err) {
-      return { error: `OpenAI error: ${err.message}` };
+      return { error: `${chat.name} error: ${err.message}` };
     }
   }
 
@@ -1478,9 +1502,9 @@ async function handleSummarizeArticle(message, tabId) {
     if (!articleContext && url) articleContext = await fetchArticleContext(url);
     const hasContent = !!articleContext;
 
-    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini"]);
-    const provider = data.provider || "anthropic";
-    const apiKey = data[`apiKey_${provider}`];
+    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "apiKey"]);
+    const provider = resolveProvider(data);
+    const apiKey = data[`apiKey_${provider}`] || (provider === "anthropic" ? data.apiKey : undefined);
     if (!apiKey) { sendGistResult(tabId, url, { error: "No API key set. Open the Unbait popup.", hasContent }); return; }
 
     const { systemPrompt, userPrompt } = await buildSummaryPrompt(title, articleContext || null);
@@ -1496,9 +1520,9 @@ async function handleSummarizeYouTube(message, tabId) {
     const { url, title, transcript } = message;
     const hasTranscript = !!transcript;
 
-    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini"]);
-    const provider = data.provider || "anthropic";
-    const apiKey = data[`apiKey_${provider}`];
+    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "apiKey"]);
+    const provider = resolveProvider(data);
+    const apiKey = data[`apiKey_${provider}`] || (provider === "anthropic" ? data.apiKey : undefined);
     if (!apiKey) { sendGistResult(tabId, url, { error: "No API key set. Open the Unbait popup.", hasTranscript }); return; }
 
     const { systemPrompt, userPrompt } = await buildSummaryPrompt(title, transcript || null);
@@ -1716,6 +1740,7 @@ async function fetchArticleContext(url, hopCount = 0) {
 
 async function callProviderForSummary(provider, apiKey, systemPrompt, userPrompt, tabId, url) {
   switch (provider) {
+    case "openrouter": return await callOpenAIForSummary(apiKey, systemPrompt, userPrompt, tabId, url, await getChatConfig("openrouter"));
     case "openai": return await callOpenAIForSummary(apiKey, systemPrompt, userPrompt, tabId, url);
     case "gemini": return await callGeminiForSummary(apiKey, systemPrompt, userPrompt, tabId, url);
     case "anthropic":
@@ -1756,33 +1781,33 @@ async function callClaudeForSummary(apiKey, systemPrompt, userPrompt, tabId, url
   } catch (err) { return { error: `Error: ${err.message}` }; }
 }
 
-async function callOpenAIForSummary(apiKey, systemPrompt, userPrompt, tabId, url) {
+async function callOpenAIForSummary(apiKey, systemPrompt, userPrompt, tabId, url, chat = null) {
+  chat ||= await getChatConfig();
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(chat.url, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         // Safari: non-streaming — SSE via ReadableStream is unreliable in SW
-        model: "gpt-4o-mini", stream: !IS_SAFARI, temperature: 0.3,
+        model: chat.model,
+        ...(chat.name === "OpenRouter" ? { max_tokens: CONFIG.OPENAI_MAX_TOKENS } : {}),
+        stream: !IS_SAFARI, temperature: 0.3,
         messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
       }),
     });
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      if (response.status === 401) return { error: "Invalid OpenAI API key." };
-      if (response.status === 429) return { error: "Rate limit reached." };
-      return { error: `OpenAI error (${response.status}): ${err.error?.message || "Unknown error"}` };
+      return { error: await _llmError(response, chat.name) };
     }
     if (IS_SAFARI) {
       const data = await response.json();
       const text = data.choices?.[0]?.message?.content || "";
-      if (!text) return { error: "Empty response from OpenAI." };
+      if (!text) return { error: `Empty response from ${chat.name}.` };
       sendGistStreamChunk(tabId, url, text);
       return { summary: text };
     }
     return await readSSEStreamText(response, (event) =>
       event.choices?.[0]?.delta?.content || null, tabId, url);
-  } catch (err) { return { error: `OpenAI error: ${err.message}` }; }
+  } catch (err) { return { error: `${chat.name} error: ${err.message}` }; }
 }
 
 async function callGeminiForSummary(apiKey, systemPrompt, userPrompt, tabId, url) {
@@ -1818,22 +1843,27 @@ async function readSSEStreamText(response, extractDelta, tabId, url) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let fullText = "";
+  let pending = "";
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    const chunk = decoder.decode(value, { stream: true });
-    for (const line of chunk.split("\n")) {
-      if (!line.startsWith("data: ")) continue;
-      const d = line.slice(6);
-      if (d === "[DONE]") continue;
-      try {
-        const event = JSON.parse(d);
-        const delta = extractDelta(event);
-        if (delta) { fullText += delta; sendGistStreamChunk(tabId, url, fullText); }
-      } catch { /* not valid JSON yet */ }
+    pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = pending.split("\n");
+    pending = done ? "" : lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") continue;
+      let event;
+      try { event = JSON.parse(data); } catch { continue; }
+      if (event.error || event.choices?.some(choice => choice.finish_reason === "error")) {
+        throw new Error("AI stream failed. Retry later or choose another model.");
+      }
+      const delta = extractDelta(event);
+      if (delta) { fullText += delta; sendGistStreamChunk(tabId, url, fullText); }
     }
+    if (done) break;
   }
-  return { summary: fullText };
+  return fullText ? { summary: fullText } : { error: "The model returned an empty summary. Try another model." };
 }
 
 // ---------------------------------------------------------------------------
@@ -1913,8 +1943,8 @@ async function handleDetectYouTubeAds(message, tabId) {
       return;
     }
 
-    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey"]);
-    const provider = data.provider || "anthropic";
+    const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey_openrouter", "apiKey"]);
+    const provider = resolveProvider(data);
     let apiKey = data[`apiKey_${provider}`];
     if (!apiKey && provider === "anthropic" && data.apiKey) apiKey = data.apiKey;
     if (!apiKey) { sendAdsResult(tabId, url, { error: "No API key set." }); return; }
@@ -1936,25 +1966,30 @@ function sendAdsResult(tabId, url, result) {
 async function _llmError(response, name) {
   const err = await response.json().catch(() => ({}));
   if (response.status === 401) return `Invalid ${name} API key.`;
-  if (response.status === 429) return "Rate limit reached. Try again later.";
+  if (response.status === 402) return `${name} needs credits for this model. Choose a free model or add credits.`;
+  if (response.status === 429) return `${name} rate limit reached. Try later; free models also have daily limits.`;
+  if (response.status === 403) return `${name} denied this request. Check your key, model access, and privacy settings.`;
   return `${name} error (${response.status}): ${err?.error?.message || "Unknown error"}`;
 }
 
 // Single-shot, non-streaming text completion across providers.
 async function callLLMForText(provider, apiKey, systemPrompt, userPrompt, cfg) {
   try {
-    if (provider === "openai") {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    if (provider === "openai" || provider === "openrouter") {
+      const chat = await getChatConfig(provider);
+      const response = await fetch(chat.url, {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "gpt-4o-mini", stream: false, temperature: 0.2,
+          model: chat.model, stream: false, temperature: 0.2,
+          ...(provider === "openrouter" ? { max_tokens: cfg.OPENAI_MAX_TOKENS } : {}),
           messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
         }),
       });
-      if (!response.ok) return { error: await _llmError(response, "OpenAI") };
+      if (!response.ok) return { error: await _llmError(response, chat.name) };
       const data = await response.json();
-      return { text: data.choices?.[0]?.message?.content || "" };
+      const text = data.choices?.[0]?.message?.content;
+      return text ? { text } : { error: `Empty response from ${chat.name}.` };
     }
     if (provider === "gemini") {
       const response = await fetch(

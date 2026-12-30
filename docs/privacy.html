@@ -140,10 +140,10 @@
 
   <main>
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: March 24, 2026</p>
+    <p class="updated">Last updated: October 1, 2026</p>
 
     <div class="highlight">
-      <p><strong>The short version:</strong> Unbait does not collect, store, or transmit any of your data to its own servers. There are no Unbait servers. Everything stays on your device or goes directly to your chosen AI provider.</p>
+      <p><strong>The short version:</strong> Unbait does not collect, store, or transmit any of your data to its own servers. There are no Unbait servers. Everything stays on your device or goes to your selected AI service. With OpenRouter, content passes through OpenRouter to the model provider.</p>
     </div>
 
     <h2>Contact</h2>
@@ -162,26 +162,30 @@
 
     <h2>Data stored on your device</h2>
     <ul>
-      <li><strong>API key</strong> — stored in your browser's local extension storage. Never sent anywhere except directly to your chosen AI provider over HTTPS.</li>
-      <li><strong>Provider preference</strong> — which AI provider you selected (Anthropic, OpenAI, or Google Gemini).</li>
+      <li><strong>API key</strong> — stored in your browser's local extension storage. Sent only to the selected service over HTTPS: OpenRouter for an OpenRouter connection, or the provider for a direct connection. Existing direct-provider keys are not uploaded to OpenRouter.</li>
+      <li><strong>Provider preference</strong> — which AI service you selected (OpenRouter, Anthropic, OpenAI, or Google Gemini), plus your chosen OpenRouter model ID.</li>
       <li><strong>Always On sites</strong> — the list of websites where you enabled automatic de-clickbaiting.</li>
       <li><strong>Title cache</strong> — rewritten headlines (including YouTube titles) are cached locally for up to 7 days to avoid repeated API calls. The cache is capped at 500 entries and can be cleared manually.</li>
       <li><strong>Transcript depth setting</strong> — your preferred transcript depth (how much of a YouTube video's captions are sent to the AI provider). Stored locally alongside your other preferences.</li>
     </ul>
 
+    <h2>OpenRouter sign-in</h2>
+    <p>On supported browsers, Connect with OpenRouter opens its authorization page. After you approve access, Unbait exchanges a one-time code using PKCE for an OpenRouter API key and stores that key locally. Unbait does not receive your OpenRouter password. Removing the key locally does not revoke it at OpenRouter; you can revoke it in <a href="https://openrouter.ai/keys">OpenRouter settings</a>. Browsers without sign-in support can use a manually created key.</p>
+
     <h2>Gemini API key handling</h2>
     <p>Note: Google's Gemini API requires the API key to be sent as a URL parameter rather than a header. This means the key may be visible in browser developer tools and network logs.</p>
 
     <h2>Data sent to third parties</h2>
-    <p>When Unbait rewrites headlines, it sends the following directly to your chosen AI provider:</p>
+    <p>When Unbait rewrites headlines, generates summaries, or detects sponsor segments, it sends the following to your selected AI service:</p>
     <ul>
       <li>The original headline or video title</li>
       <li>A brief excerpt of the article (first few paragraphs) for context, or the YouTube video transcript (first 1–8 minutes depending on the transcript depth setting)</li>
       <li>Your API key (for authentication)</li>
     </ul>
     <p>On YouTube, neutral thumbnail frames are loaded from YouTube's own image servers (i.ytimg.com) and are not sent to any AI provider or external service.</p>
-    <p>This data is sent directly from your browser to the AI provider's API. Unbait has no intermediary server. The AI providers and their privacy policies are:</p>
+    <p>This data is sent from your browser to the selected service. When you select OpenRouter, OpenRouter receives content and forwards it to the model provider; the underlying provider can vary with the free router. Both services' data-handling policies apply. Unbait has no intermediary server. The services and their privacy policies include:</p>
     <ul>
+      <li><a href="https://openrouter.ai/privacy">OpenRouter</a></li>
       <li><a href="https://www.anthropic.com/privacy">Anthropic (Claude)</a></li>
       <li><a href="https://openai.com/policies/privacy-policy">OpenAI (GPT)</a></li>
       <li><a href="https://policies.google.com/privacy">Google (Gemini)</a></li>
@@ -193,7 +197,7 @@
     <h2>Data NOT collected</h2>
     <ul>
       <li>No analytics or tracking</li>
-      <li>No user accounts or registration</li>
+      <li>No Unbait user accounts or registration; the selected AI service requires its own account</li>
       <li>No browsing history (beyond the cached titles you explicitly generated)</li>
       <li>No personal information</li>
       <li>No cookies — Unbait does not set or use its own cookies. However, when fetching article content for context, the browser may include existing cookies for that website (same-origin requests). This is standard browser behavior.</li>
@@ -202,6 +206,8 @@
 
     <h2>Permissions</h2>
     <p>Unbait uses optional host permissions. It does not request access to all websites by default. When you click "Enable for this site" or manually trigger de-clickbaiting, the extension requests permission for that specific site only.</p>
+
+    <p>Chrome and Firefox builds also request the identity permission to launch OpenRouter sign-in and receive its authorization redirect. This does not request your browser profile email or Google account access.</p>
 
     <h2>Your rights</h2>
     <p>Under the GDPR, you have the right to access, rectify, and erase your data (Art. 15–17), as well as the right to data portability (Art. 20).</p>
