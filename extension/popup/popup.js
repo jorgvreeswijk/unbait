@@ -233,6 +233,42 @@ langSelect.addEventListener("change", () => {
   chrome.storage.local.set({ summaryLanguage: langSelect.value });
 });
 
+// Custom instructions, added to the title-rewriting prompt
+const TITLE_INSTRUCTIONS_HINT = "Tell the AI which titles to change, and how.";
+const titleInstructionsInput = document.getElementById("title-instructions");
+const titleInstructionsHint = document.getElementById("title-instructions-hint");
+const btnSaveInstructions = document.getElementById("btn-save-instructions");
+let _savedTitleInstructions = "";
+
+function updateTitleInstructionsUI() {
+  const dirty = titleInstructionsInput.value.trim() !== _savedTitleInstructions;
+  btnSaveInstructions.disabled = !dirty;
+  titleInstructionsHint.textContent = dirty ? "Not saved yet" : TITLE_INSTRUCTIONS_HINT;
+}
+
+titleInstructionsInput.addEventListener("input", updateTitleInstructionsUI);
+
+btnSaveInstructions.addEventListener("click", async () => {
+  const value = titleInstructionsInput.value.trim();
+  btnSaveInstructions.disabled = true;
+  try {
+    await chrome.storage.local.set({ titleInstructions: value });
+    // Cached titles were written under the old instructions. Gist summaries
+    // don't use these instructions, so their cache stays.
+    const allData = await chrome.storage.local.get(null);
+    await chrome.storage.local.remove(Object.keys(allData).filter((k) =>
+      k.startsWith("unbait_cache") || k.startsWith("unbait_yt_cache")));
+    _savedTitleInstructions = value;
+    updateTitleInstructionsUI();
+    if (btnSaveInstructions.disabled) {
+      titleInstructionsHint.textContent = "Saved. Reload open pages to apply.";
+    }
+  } catch {
+    btnSaveInstructions.disabled = false;
+    titleInstructionsHint.textContent = "Could not save. Try again.";
+  }
+});
+
 const clickModeSummary = document.getElementById("click-mode-summary");
 const clickModeTitle = document.getElementById("click-mode-title");
 const clickModeHint = document.getElementById("click-mode-hint");
@@ -334,9 +370,12 @@ async function refreshYouTubeSettingsVisibility() {
 chrome.storage.local.get([
   "summaryLanguage", "gistClickMode", "gistAutoClose",
   "ytTranscriptDepth", "youtubeThumbnails", "ytGistDepth",
-  "ytSponsorSkip", "ytSponsorAuto",
+  "ytSponsorSkip", "ytSponsorAuto", "titleInstructions",
 ], (data) => {
   langSelect.value = data.summaryLanguage || "auto";
+  _savedTitleInstructions = data.titleInstructions || "";
+  titleInstructionsInput.value = _savedTitleInstructions;
+  updateTitleInstructionsUI();
   updateClickModeUI(data.gistClickMode || "summary");
   gistAutocloseToggle.checked = data.gistAutoClose !== false;
 

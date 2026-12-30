@@ -614,6 +614,60 @@ hr {
   margin-bottom: 0.4rem;
 }
 
+.settings-heading-label {
+  display: block;
+}
+
+.settings-textarea {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: 1.5px solid #ddd;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #333;
+  background: #fff;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.settings-textarea:focus {
+  border-color: var(--unbait-primary);
+}
+
+.settings-textarea-footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 4px;
+}
+
+.btn-save-instructions {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: var(--unbait-primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-save-instructions:hover:not(:disabled) {
+  background: var(--unbait-primary-hover);
+}
+
+.btn-save-instructions:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .settings-row {
   display: flex;
   align-items: center;

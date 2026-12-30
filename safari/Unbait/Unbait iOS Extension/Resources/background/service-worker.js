@@ -671,7 +671,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 async function handleRewrite(headlines, tabId, mode = "news") {
-  const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey", "summaryLanguage"]);
+  const data = await chrome.storage.local.get(["provider", "apiKey_anthropic", "apiKey_openai", "apiKey_gemini", "apiKey", "summaryLanguage", "titleInstructions"]);
   const provider = data.provider || "anthropic";
 
   // Migrate old key format
@@ -710,20 +710,21 @@ async function handleRewrite(headlines, tabId, mode = "news") {
   console.debug(`[Unbait] Calling ${provider} with ${enriched.length} headlines`);
   const streamAction = mode === "youtube" ? "yt-stream-result" : "stream-result";
   const lang = data.summaryLanguage || "auto";
-  const result = await callProvider(provider, apiKey, enriched, tabId, mode, streamAction, lang);
+  const userInstructions = (data.titleInstructions || "").trim();
+  const result = await callProvider(provider, apiKey, enriched, tabId, mode, streamAction, lang, userInstructions);
   console.debug(`[Unbait] ${provider} returned:`, result.error || `${result.results?.length || 0} results`);
   return result;
 }
 
-async function callProvider(provider, apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callProvider(provider, apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   switch (provider) {
     case "openai":
-      return await callOpenAI(apiKey, headlines, tabId, mode, streamAction, lang);
+      return await callOpenAI(apiKey, headlines, tabId, mode, streamAction, lang, userInstructions);
     case "gemini":
-      return await callGemini(apiKey, headlines, tabId, mode, streamAction, lang);
+      return await callGemini(apiKey, headlines, tabId, mode, streamAction, lang, userInstructions);
     case "anthropic":
     default:
-      return await callClaudeStreaming(apiKey, headlines, tabId, mode, streamAction, lang);
+      return await callClaudeStreaming(apiKey, headlines, tabId, mode, streamAction, lang, userInstructions);
   }
 }
 
@@ -796,7 +797,7 @@ async function enrichWithContext(headlines) {
 /**
  * Build the shared prompt parts used by all providers.
  */
-function buildPrompts(headlines, mode = "news", lang = "auto") {
+function buildPrompts(headlines, mode = "news", lang = "auto", userInstructions = "") {
   // JSON.stringify ensures quotes and special chars in headline text / context
   // don't break the prompt format and can't inject prompt instructions.
   const headlineList = headlines
@@ -855,6 +856,26 @@ REGELS:
 - KRITIEK: Behoud ALTIJD de taal van de originele kop. Vertaal NOOIT. Een Nederlandse kop moet Nederlands blijven, een Engelse kop moet Engels blijven. Dit is de belangrijkste regel
 - Geen meningen of editoriale toon
 - Retourneer ALLEEN valide JSON, geen andere tekst${lang !== "auto" ? `\n- OVERSCHRIJF: Schrijf ALLE herschreven titels in het ${{"nl":"Nederlands","en":"Engels","de":"Duits","fr":"Frans","es":"Spaans"}[lang] || lang}. Dit overschrijft de "zelfde taal" regel.` : ""}`;
+  }
+
+  // User-written preferences (popup settings) go last so they can override the
+  // default rules above, but not the JSON format the parser depends on.
+  if (userInstructions) {
+    systemPrompt += mode === "youtube"
+      ? `
+
+USER INSTRUCTIONS:
+The user wrote the preferences below. Follow them when deciding whether to rewrite a title and how to rewrite it. If they conflict with the rules above, the user's preferences win, except that you must always return the requested JSON format. If the preferences mean a title should be left alone, return "newTitle": null. The language these preferences are written in does not affect the language of the titles.
+<user_instructions>
+${userInstructions}
+</user_instructions>`
+      : `
+
+INSTRUCTIES VAN DE GEBRUIKER:
+De gebruiker heeft onderstaande voorkeuren geschreven. Volg ze bij de keuze of je een kop herschrijft en hoe je dat doet. Bij een conflict met de regels hierboven gaan de voorkeuren van de gebruiker voor, maar retourneer altijd het gevraagde JSON-formaat. Als een kop volgens de voorkeuren ongewijzigd moet blijven → "newTitle": null. De taal waarin deze voorkeuren zijn geschreven heeft geen invloed op de taal van de koppen.
+<user_instructions>
+${userInstructions}
+</user_instructions>`;
   }
 
   const userPrompt = mode === "youtube"
@@ -949,14 +970,14 @@ async function readSSEStream(response, extractDelta, tabId, streamAction = "stre
 /**
  * Call Claude API with streaming.
  */
-async function callClaudeStreaming(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callClaudeStreaming(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   // Safari: batch mode (non-streaming) in small batches to avoid SW timeout
   // and unreliable SSE streaming in Safari's service worker.
   if (IS_SAFARI) {
-    return callClaudeBatched(apiKey, headlines, tabId, mode, streamAction, lang);
+    return callClaudeBatched(apiKey, headlines, tabId, mode, streamAction, lang, userInstructions);
   }
 
-  const { systemPrompt, userPrompt } = buildPrompts(headlines, mode, lang);
+  const { systemPrompt, userPrompt } = buildPrompts(headlines, mode, lang, userInstructions);
 
   try {
     const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -998,13 +1019,13 @@ async function callClaudeStreaming(apiKey, headlines, tabId, mode = "news", stre
  * Each batch completes quickly enough to avoid SW termination, and avoids
  * SSE streaming via ReadableStream which is unreliable in Safari's SW.
  */
-async function callClaudeBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callClaudeBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   const BATCH_SIZE = 8;
   const allResults = [];
 
   for (let i = 0; i < headlines.length; i += BATCH_SIZE) {
     const batch = headlines.slice(i, i + BATCH_SIZE);
-    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang);
+    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang, userInstructions);
 
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -1116,14 +1137,14 @@ function parseAndSendResults(text, tabId, streamAction = "stream-result") {
 /**
  * Call OpenAI API (GPT-6 Luna) with streaming.
  */
-async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   // Safari: batch mode (non-streaming) in small batches to avoid SW timeout
   if (IS_SAFARI) {
-    return callOpenAIBatched(apiKey, headlines, tabId, mode, streamAction, lang);
+    return callOpenAIBatched(apiKey, headlines, tabId, mode, streamAction, lang, userInstructions);
   }
 
   // Chrome: streaming mode for best UX
-  const { systemPrompt, userPrompt } = buildPrompts(headlines, mode, lang);
+  const { systemPrompt, userPrompt } = buildPrompts(headlines, mode, lang, userInstructions);
 
   try {
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1168,13 +1189,13 @@ async function callOpenAI(apiKey, headlines, tabId, mode = "news", streamAction 
  * Safari-specific: process OpenAI in small non-streaming batches.
  * Each batch completes quickly enough to avoid SW termination.
  */
-async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callOpenAIBatched(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   const BATCH_SIZE = 8;
   const allResults = [];
 
   for (let i = 0; i < headlines.length; i += BATCH_SIZE) {
     const batch = headlines.slice(i, i + BATCH_SIZE);
-    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang);
+    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang, userInstructions);
 
     try {
       const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1252,13 +1273,13 @@ async function callGeminiSingleRequest(apiKey, systemPrompt, userPrompt) {
  * Call Google Gemini API (Gemini 3.8 Flash).
  * Splits headlines into small batches to stay within free tier token limits.
  */
-async function callGemini(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto") {
+async function callGemini(apiKey, headlines, tabId, mode = "news", streamAction = "stream-result", lang = "auto", userInstructions = "") {
   const allResults = [];
   console.debug(`[Unbait] Gemini: processing ${headlines.length} headlines in ${Math.ceil(headlines.length / CONFIG.GEMINI_BATCH_SIZE)} batches`);
 
   for (let i = 0; i < headlines.length; i += CONFIG.GEMINI_BATCH_SIZE) {
     const batch = headlines.slice(i, i + CONFIG.GEMINI_BATCH_SIZE);
-    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang);
+    const { systemPrompt, userPrompt } = buildPrompts(batch, mode, lang, userInstructions);
 
     // Wait between batches (not before the first one)
     if (i > 0) await new Promise((r) => setTimeout(r, CONFIG.GEMINI_BATCH_DELAY_MS));
